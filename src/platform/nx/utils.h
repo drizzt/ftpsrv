@@ -11,6 +11,11 @@ extern "C" {
 #define FsDevWrap_DEVICES_MAX 32
 #define FsDevWrap_PATH_MAX 32
 
+struct EmummcPaths {
+    char unk[0x80];
+    char nintendo[0x80];
+};
+
 Result fsdev_wrapMountSdmc(void);
 Result fsdev_wrapMountImage(const char* path, FsImageDirectoryId id);
 Result fsdev_wrapMountContent(const char* path, FsContentStorageId id);
@@ -24,6 +29,9 @@ int fsdev_wrapMountDevice(const char *name, const char* shortcut, FsFileSystem f
 void fsdev_wrapUnmountAll(void);
 
 void led_flash(void);
+
+void smcAmsGetEmunandConfig(struct EmummcPaths* out_paths);
+bool is_emummc(void);
 
 #ifdef __cplusplus
 }

@@ -79,3 +79,5 @@ skip_ascii_convert = 0
 ; save_writable = 0
 ; mount_bis = 0
 ; led = 0
+; emummc_only = 0
+; sysnand_only = 0

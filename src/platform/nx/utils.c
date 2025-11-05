@@ -219,3 +219,17 @@ void led_flash(void) {
         }
     }
 }
+
+void smcAmsGetEmunandConfig(struct EmummcPaths* out_paths) {
+    SecmonArgs args = {};
+    args.X[0] = 0xF0000404; /* smcAmsGetEmunandConfig */
+    args.X[1] = 0; /* EXO_EMUMMC_MMC_NAND*/
+    args.X[2] = (u64)out_paths; /* out path */
+    svcCallSecureMonitor(&args);
+}
+
+bool is_emummc(void) {
+    struct EmummcPaths paths = {};
+    smcAmsGetEmunandConfig(&paths);
+    return (paths.unk[0] != '\0') || (paths.nintendo[0] != '\0');
+}

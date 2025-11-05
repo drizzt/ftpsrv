@@ -60,9 +60,24 @@ int main(void) {
     mount_bis = ini_getbool("Nx-Sys", "mount_bis", mount_bis, INI_PATH);
     save_writable = ini_getbool("Nx-Sys", "save_writable", save_writable, INI_PATH);
     g_led_enabled = ini_getbool("Nx-Sys", "led", g_led_enabled, INI_PATH);
+    bool emummc_only = ini_getbool("Nx-Sys", "emummc_only", 0, INI_PATH);
+    bool sysnand_only = ini_getbool("Nx-Sys", "sysnand_only", 0, INI_PATH);
 
     if (log_enabled) {
         log_file_init(LOG_PATH, "ftpsrv - " FTPSRV_VERSION_HASH " - NX-sys");
+    }
+
+    if (emummc_only && sysnand_only) {
+        log_file_write("Please only set emummc_only or sysnand_only, not both of them!");
+        return EXIT_FAILURE;
+    }
+
+    if (emummc_only && !is_emummc()) {
+        return EXIT_FAILURE;
+    }
+
+    if (sysnand_only && is_emummc()) {
+        return EXIT_FAILURE;
     }
 
     // exit early as this is a security risk due to ldn-mitm.
