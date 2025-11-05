@@ -526,7 +526,6 @@ static struct SavePathData get_type(const char* path) {
             data.data_type = FsSaveDataType_Account;
             data.space_id = FsSaveDataSpaceId_User;
             data.type = SaveDirType_User1;
-            dilem = strchr(dilem, '[');
         }
 
         if (data.type == SaveDirType_User1) {
@@ -534,15 +533,39 @@ static struct SavePathData get_type(const char* path) {
                 data.type = SaveDirType_Zip;
             } else if (strstr(path, "/files")) {
                 data.type = SaveDirType_File;
+            } else if (strstr(path, "/rawfiles")) {
+                data.type = SaveDirType_RawFile;
             }
 
-            if (data.type == SaveDirType_File || data.type == SaveDirType_Zip) {
+            if (data.type == SaveDirType_File || data.type == SaveDirType_RawFile || data.type == SaveDirType_Zip) {
+                if (data.type == SaveDirType_RawFile) {
+                    dilem = strchr(dilem, '/');
+                    if (dilem) {
+                        dilem = strchr(dilem + 1, '/');
+                    }
+                } else {
+                    dilem = strchr(dilem, '[');
+                }
                 // will need to correctly handle this, its good enough for now.
-                if (dilem && strlen(dilem) >= 17) {
+                if (dilem && strlen(dilem) >= (data.type == SaveDirType_RawFile ? 16 : 17)) {
                     dilem++;
                     data.app_id = strtoull(dilem, NULL, 0x10);
-                    data.type = data.type == SaveDirType_File ? SaveDirType_FileApp : SaveDirType_ZipApp;
-                    dilem += 17;
+                    switch (data.type) {
+                        case SaveDirType_File:
+                            data.type = SaveDirType_FileApp;
+                            dilem += 17;
+                            break;
+                        case SaveDirType_RawFile:
+                            data.type = SaveDirType_RawFileApp;
+                            dilem += 16;
+                            break;
+                        case SaveDirType_Zip:
+                            data.type = SaveDirType_ZipApp;
+                            dilem += 17;
+                            break;
+                        default:
+                            break;
+                    };
                     data.path_off = dilem - path;
                 }
             }
@@ -602,7 +625,7 @@ static int vfs_save_open(void* user, const char* path, enum FtpVfsOpenMode mode)
         return -1;
     }
 
-    if (f->data.type != SaveDirType_FileApp && f->data.type != SaveDirType_ZipApp) {
+    if (f->data.type != SaveDirType_FileApp && f->data.type != SaveDirType_RawFileApp && f->data.type != SaveDirType_ZipApp) {
         return -1;
     }
 
@@ -614,7 +637,7 @@ static int vfs_save_open(void* user, const char* path, enum FtpVfsOpenMode mode)
     char nxpath[FS_MAX_PATH];
     build_native_path(nxpath, path, &f->data);
 
-    if (f->data.type == SaveDirType_FileApp) {
+    if (f->data.type == SaveDirType_FileApp || f->data.type == SaveDirType_RawFileApp) {
         if (vfs_fs_internal_open(fs, &f->fs_file, nxpath, mode)) {
             unmount_save_fs(&f->data);
             return -1;
@@ -685,7 +708,7 @@ static int vfs_save_close(void* user) {
         return -1;
     }
 
-    if (f->data.type == SaveDirType_FileApp) {
+    if (f->data.type == SaveDirType_FileApp || f->data.type == SaveDirType_RawFileApp) {
         vfs_fs_internal_close(&f->fs_file);
     } else {
         fsFileClose(&f->mz.fbuf_out);
@@ -715,6 +738,7 @@ static int vfs_save_opendir(void* user, const char* path) {
             break;
 
         case SaveDirType_File:
+        case SaveDirType_RawFile:
         case SaveDirType_Zip: {
             FsSaveDataFilter filter = {0};
             filter.filter_by_save_data_type = true;
@@ -732,7 +756,8 @@ static int vfs_save_opendir(void* user, const char* path) {
             }
         }   break;
 
-        case SaveDirType_FileApp: {
+        case SaveDirType_FileApp:
+        case SaveDirType_RawFileApp: {
             FsFileSystem* fs = mount_save_fs(&f->data);
             if (!fs) {
                 return -1;
@@ -776,7 +801,7 @@ static const char* vfs_save_readdir(void* user, void* user_entry) {
         }
 
         case SaveDirType_User1: {
-            static const char* e[] = { "files","zips" };
+            static const char* e[] = { "files","rawfiles","zips" };
             if (f->index >= sizeof(e)/sizeof(e[0])) {
                 return NULL;
             }
@@ -784,6 +809,7 @@ static const char* vfs_save_readdir(void* user, void* user_entry) {
         }
 
         case SaveDirType_File:
+        case SaveDirType_RawFile:
         case SaveDirType_Zip: {
             s64 total;
             if (R_FAILED(rc = fsSaveDataInfoReaderRead(&f->r, &entry->info, 1, &total))) {
@@ -796,26 +822,36 @@ static const char* vfs_save_readdir(void* user, void* user_entry) {
                 return NULL;
             }
 
-            // this can fail if the game is no longer installed.
-            NcmContentId id;
-            struct AppName name;
-            const char* ext = f->data.type == SaveDirType_File ? "" : ".zip";
-            if (entry->info.save_data_type == FsSaveDataType_System || entry->info.save_data_type == FsSaveDataType_SystemBcat) {
-                snprintf(entry->name, sizeof(entry->name), "[%016lX]%s", entry->info.system_save_data_id, ext);
-            } else if (R_FAILED(rc = get_app_name(entry->info.application_id, &id, &name))) {
-                snprintf(entry->name, sizeof(entry->name), "[%016lX]%s", entry->info.application_id, ext);
-            } else {
-                if (f->data.type == SaveDirType_Zip) {
-                    utilsReplaceIllegalCharacters(name.str, true);
+            if (f->data.type == SaveDirType_RawFile) {
+                if (entry->info.save_data_type == FsSaveDataType_System || entry->info.save_data_type == FsSaveDataType_SystemBcat) {
+                    snprintf(entry->name, sizeof(entry->name), "%016lX", entry->info.system_save_data_id);
+                } else {
+                    snprintf(entry->name, sizeof(entry->name), "%016lX", entry->info.application_id);
                 }
-                snprintf(entry->name, sizeof(entry->name), "%s [%016lX]%s", name.str, entry->info.application_id, ext);
+            } else {
+                // this can fail if the game is no longer installed.
+                NcmContentId id;
+                struct AppName name;
+                const char* ext = f->data.type == SaveDirType_File ? "" : ".zip";
+                if (entry->info.save_data_type == FsSaveDataType_System || entry->info.save_data_type == FsSaveDataType_SystemBcat) {
+                    snprintf(entry->name, sizeof(entry->name), "[%016lX]%s", entry->info.system_save_data_id, ext);
+                } else if (R_FAILED(rc = get_app_name(entry->info.application_id, &id, &name))) {
+                    snprintf(entry->name, sizeof(entry->name), "[%016lX]%s", entry->info.application_id, ext);
+                } else {
+                    if (f->data.type == SaveDirType_Zip) {
+                        utilsReplaceIllegalCharacters(name.str, true);
+                    }
+                    snprintf(entry->name, sizeof(entry->name), "%s [%016lX]%s", name.str, entry->info.application_id, ext);
+                }
+                log_file_fwrite("read entry %s data: %s space: %s %u index: %u rank %u\n", name.str, entry->info.save_data_index, entry->info.save_data_rank);
             }
 
-            log_file_fwrite("read entry %s data: %s space: %s %u index: %u rank %u\n", name.str, entry->info.save_data_index, entry->info.save_data_rank);
             return entry->name;
         }
 
-        case SaveDirType_FileApp: {
+
+        case SaveDirType_FileApp:
+        case SaveDirType_RawFileApp: {
             return vfs_fs_internal_readdir(&f->fs_dir, &entry->fs_buf);
         }
     }
@@ -832,6 +868,7 @@ static int vfs_save_dirlstat(void* user, const void* user_entry, const char* pat
         case SaveDirType_Root:
         case SaveDirType_User1:
         case SaveDirType_File:
+        case SaveDirType_RawFile:
             st->st_nlink = 1;
             st->st_mode = S_IFDIR | S_IRUSR | S_IRGRP | S_IROTH;
             return 0;
@@ -843,7 +880,8 @@ static int vfs_save_dirlstat(void* user, const void* user_entry, const char* pat
             st->st_mode = S_IFREG | S_IRUSR | S_IRGRP | S_IROTH;
             return 0;
 
-        case SaveDirType_FileApp: {
+        case SaveDirType_FileApp:
+        case SaveDirType_RawFileApp: {
             char nxpath[FS_MAX_PATH];
             build_native_path(nxpath, path, &f->data);
             return vfs_fs_internal_dirlstat(&f->fs, &f->fs_dir, &entry->fs_buf, nxpath, st);
@@ -866,11 +904,13 @@ static int vfs_save_closedir(void* user) {
         default: break;
 
         case SaveDirType_File:
+        case SaveDirType_RawFile:
         case SaveDirType_Zip:
             fsSaveDataInfoReaderClose(&f->r);
             break;
 
         case SaveDirType_FileApp:
+        case SaveDirType_RawFileApp:
             vfs_fs_internal_closedir(&f->fs_dir);
             unmount_save_fs(&f->data);
             break;
@@ -892,12 +932,14 @@ static int vfs_save_stat(const char* path, struct stat* st) {
         case SaveDirType_Root:
         case SaveDirType_User1:
         case SaveDirType_File:
+        case SaveDirType_RawFile:
         case SaveDirType_Zip:
             st->st_nlink = 1;
             st->st_mode = S_IFDIR | S_IRUSR | S_IRGRP | S_IROTH;
             return 0;
 
-        case SaveDirType_FileApp: {
+        case SaveDirType_FileApp:
+        case SaveDirType_RawFileApp: {
             FsFileSystem* fs = mount_save_fs(&data);
             if (!fs) {
                 return -1;
@@ -923,7 +965,7 @@ static int vfs_save_stat(const char* path, struct stat* st) {
 
 static int vfs_save_mkdir(const char* path) {
     const struct SavePathData data = get_type(path);
-    if (!g_writable || data.type != SaveDirType_FileApp) {
+    if (!g_writable || (data.type != SaveDirType_FileApp && data.type != SaveDirType_RawFileApp)) {
         errno = EROFS;
         return -1;
     }
@@ -942,7 +984,7 @@ static int vfs_save_mkdir(const char* path) {
 
 static int vfs_save_unlink(const char* path) {
     const struct SavePathData data = get_type(path);
-    if (!g_writable || data.type != SaveDirType_FileApp) {
+    if (!g_writable || (data.type != SaveDirType_FileApp && data.type != SaveDirType_RawFileApp)) {
         errno = EROFS;
         return -1;
     }
@@ -961,7 +1003,7 @@ static int vfs_save_unlink(const char* path) {
 
 static int vfs_save_rmdir(const char* path) {
     const struct SavePathData data = get_type(path);
-    if (!g_writable || data.type != SaveDirType_FileApp) {
+    if (!g_writable || (data.type != SaveDirType_FileApp && data.type != SaveDirType_RawFileApp)) {
         errno = EROFS;
         return -1;
     }
@@ -981,7 +1023,8 @@ static int vfs_save_rmdir(const char* path) {
 static int vfs_save_rename(const char* src, const char* dst) {
     const struct SavePathData data_src = get_type(src);
     const struct SavePathData data_dst = get_type(dst);
-    if (!g_writable || data_src.type != SaveDirType_FileApp || data_dst.type != SaveDirType_FileApp) {
+    if (!g_writable || (data_src.type != SaveDirType_FileApp && data_dst.type != SaveDirType_FileApp &&
+        data_src.type != SaveDirType_RawFileApp && data_dst.type != SaveDirType_RawFileApp)) {
         errno = EROFS;
         return -1;
     }

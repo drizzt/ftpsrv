@@ -15,8 +15,10 @@ enum SaveDirType {
     SaveDirType_Root,
     SaveDirType_User1,
     SaveDirType_File,
+    SaveDirType_RawFile,
     SaveDirType_Zip,
     SaveDirType_FileApp,
+    SaveDirType_RawFileApp,
     SaveDirType_ZipApp,
 };
 
